@@ -1527,8 +1527,11 @@ $wxUrl = 'https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&mode
 # which scene the weather calls for, one at a time, the strongest wins ('' = clear, nothing special).
 # Codes are Open-Meteo's (WMO): 95-99 thunderstorm, 71-77 and 85-86 snow, 61-67 and 80-82 rain, 51-57 drizzle,
 # 45/48 fog, 3 overcast, 2 partly cloudy, 0-1 clear. $sunny: the sun gets through (see Weather-Tick); then no clouds,
-# whatever the cloud code says (thin or breaking cloud the model still counts). Overcast is clouds, not fog (Katya)
-function Get-WxKind([int]$code, [double]$temp, [double]$wind, [bool]$sunny = $false) {
+# whatever the cloud code says (thin or breaking cloud the model still counts). Overcast is clouds, not fog (Katya).
+# $precip: mm this hour. Rain or drizzle with 0 mm while the sun gets through is the model's mistake: Katya saw a sunny day
+# while Meteo-France said drizzle (code 51/53, 0.00 mm, sun 56 %); then it counts as overcast, and with the sun, clear
+function Get-WxKind([int]$code, [double]$temp, [double]$wind, [bool]$sunny = $false, [double]$precip = 1) {
+  if ($sunny -and $precip -le 0 -and (($code -ge 51 -and $code -le 67) -or ($code -ge 80 -and $code -le 82))) { $code = 3 }
   if ($code -ge 95) { return 'storm' }
   if (($code -ge 71 -and $code -le 77) -or $code -eq 85 -or $code -eq 86) { return 'snow' }
   if (($code -ge 61 -and $code -le 67) -or ($code -ge 80 -and $code -le 82)) { return 'rain' }
@@ -1556,7 +1559,7 @@ function Weather-Tick {
       # the sun gets through when at least 40 % of the daylight comes straight from it (direct / total radiation)
       $sunShare = 0
       if ([int]$now.is_day -eq 1 -and [double]$now.shortwave_radiation -gt 0) { $sunShare = [Math]::Round(100 * [double]$now.direct_radiation / [double]$now.shortwave_radiation) }
-      $w = Get-WxKind $code $temp $wind ($sunShare -ge 40)
+      $w = Get-WxKind $code $temp $wind ($sunShare -ge 40) ([double]$now.precipitation)
       if ($w -ne $S.wx -or -not $S.wxSeen) {   # in pet.log: the first answer, then every change
         $S.wxSeen = $true
         Write-PetLog ("weather in {7}: {0} C, {1} mm, wind {2} km/h, code {3}, clouds {4}%, sun {5}% -> {6}" -f $temp, $now.precipitation, $wind, $code, $now.cloud_cover, $sunShare, $(if ($w) { $w } else { 'clear' }), $Cfg.place)
