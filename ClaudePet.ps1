@@ -1511,7 +1511,7 @@ function Get-Stamp($path) { try { if (Test-Path $path) { return (Get-Item $path)
 # place/latitude/longitude: where the weather comes from. weatherModel: an Open-Meteo model name ("best_match" picks one for you;
 # "meteofrance_seamless" is the closest for France). newsLock: a file that exists while some job of yours runs; he reads the newspaper
 # all that time (empty = no newspaper). Environment variables like %USERPROFILE% work in the path.
-$Cfg = @{ place = 'Lyon'; latitude = 45.764; longitude = 4.836; weatherModel = 'best_match'; newsLock = '' }
+$Cfg = @{ place = 'Lyon'; latitude = 45.764; longitude = 4.836; weatherModel = 'best_match'; checkModel = 'ecmwf_ifs025'; newsLock = '' }
 $cfgFile = Join-Path $petDir 'settings.json'
 try {
   if (Test-Path $cfgFile) {
@@ -1524,14 +1524,22 @@ try {
 # so a slow network never stops him; offline he simply keeps the last answer
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $wxUrl = 'https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&models={2}&current=temperature_2m,precipitation,weather_code,wind_speed_10m,cloud_cover,direct_radiation,shortwave_radiation,is_day' -f ([double]$Cfg.latitude).ToString($inv), ([double]$Cfg.longitude).ToString($inv), [Uri]::EscapeDataString([string]$Cfg.weatherModel)
+# a second model, asked only to confirm rain and drizzle (checkModel in settings.json, '' for none): one model alone
+# once kept saying drizzle through a sunny day while four others said dry
+$wxCheckUrl = ''
+if ([string]$Cfg.checkModel -and [string]$Cfg.checkModel -ne [string]$Cfg.weatherModel) {
+  $wxCheckUrl = 'https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&models={2}&current=precipitation,weather_code' -f ([double]$Cfg.latitude).ToString($inv), ([double]$Cfg.longitude).ToString($inv), [Uri]::EscapeDataString([string]$Cfg.checkModel)
+}
 # which scene the weather calls for, one at a time, the strongest wins ('' = clear, nothing special).
 # Codes are Open-Meteo's (WMO): 95-99 thunderstorm, 71-77 and 85-86 snow, 61-67 and 80-82 rain, 51-57 drizzle,
 # 45/48 fog, 3 overcast, 2 partly cloudy, 0-1 clear. $sunny: the sun gets through (see Weather-Tick); then no clouds,
 # whatever the cloud code says (thin or breaking cloud the model still counts). Overcast is clouds, not fog (Katya).
 # $precip: mm this hour. Rain or drizzle with 0 mm while the sun gets through is the model's mistake: Katya saw a sunny day
-# while Meteo-France said drizzle (code 51/53, 0.00 mm, sun 56 %); then it counts as overcast, and with the sun, clear
-function Get-WxKind([int]$code, [double]$temp, [double]$wind, [bool]$sunny = $false, [double]$precip = 1) {
-  if ($sunny -and $precip -le 0 -and (($code -ge 51 -and $code -le 67) -or ($code -ge 80 -and $code -le 82))) { $code = 3 }
+# while Meteo-France said drizzle (code 51/53, 0.00 mm, sun 56 %); then it counts as overcast, and with the sun, clear.
+# $checkDry: the second model sees no rain or drizzle at all; then neither do we
+function Get-WxKind([int]$code, [double]$temp, [double]$wind, [bool]$sunny = $false, [double]$precip = 1, [bool]$checkDry = $false) {
+  $wet = ($code -ge 51 -and $code -le 67) -or ($code -ge 80 -and $code -le 82)
+  if ($wet -and (($sunny -and $precip -le 0) -or $checkDry)) { $code = 3 }
   if ($code -ge 95) { return 'storm' }
   if (($code -ge 71 -and $code -le 77) -or $code -eq 85 -or $code -eq 86) { return 'snow' }
   if (($code -ge 61 -and $code -le 67) -or ($code -ge 80 -and $code -le 82)) { return 'rain' }
@@ -1551,7 +1559,11 @@ function Weather-Tick {
       return
     }
     try {
-      $now = ([string]($S.wxJob.Ps.EndInvoke($S.wxJob.Handle) | Select-Object -First 1) | ConvertFrom-Json).current
+      $answers = @($S.wxJob.Ps.EndInvoke($S.wxJob.Handle))
+      $now = ([string]$answers[0] | ConvertFrom-Json).current
+      # the second model: dry when it answers with no rain, drizzle or storm code and 0 mm (no answer: no say)
+      $chk = $null; try { if ($answers.Count -gt 1 -and [string]$answers[1]) { $chk = ([string]$answers[1] | ConvertFrom-Json).current } } catch {}
+      $checkDry = $null -ne $chk -and $null -ne $chk.weather_code -and [double]$chk.precipitation -le 0 -and ([int]$chk.weather_code -lt 51 -or ([int]$chk.weather_code -gt 67 -and [int]$chk.weather_code -lt 80) -or ([int]$chk.weather_code -gt 82 -and [int]$chk.weather_code -lt 95))
       # an empty or broken answer changes nothing: empty fields would read as 0 degrees and bring the cold scene by mistake
       if ($null -eq $now -or $null -eq $now.temperature_2m -or $null -eq $now.weather_code -or $null -eq $now.wind_speed_10m) { throw 'incomplete weather answer' }
       $code = [int]$now.weather_code
@@ -1559,10 +1571,11 @@ function Weather-Tick {
       # the sun gets through when at least 40 % of the daylight comes straight from it (direct / total radiation)
       $sunShare = 0
       if ([int]$now.is_day -eq 1 -and [double]$now.shortwave_radiation -gt 0) { $sunShare = [Math]::Round(100 * [double]$now.direct_radiation / [double]$now.shortwave_radiation) }
-      $w = Get-WxKind $code $temp $wind ($sunShare -ge 40) ([double]$now.precipitation)
+      $w = Get-WxKind $code $temp $wind ($sunShare -ge 40) ([double]$now.precipitation) $checkDry
       if ($w -ne $S.wx -or -not $S.wxSeen) {   # in pet.log: the first answer, then every change
         $S.wxSeen = $true
-        Write-PetLog ("weather in {7}: {0} C, {1} mm, wind {2} km/h, code {3}, clouds {4}%, sun {5}% -> {6}" -f $temp, $now.precipitation, $wind, $code, $now.cloud_cover, $sunShare, $(if ($w) { $w } else { 'clear' }), $Cfg.place)
+        $second = ''; if ($chk) { $second = ", {0}: code {1}, {2} mm" -f $Cfg.checkModel, $chk.weather_code, $chk.precipitation }
+        Write-PetLog ("weather in {7}: {0} C, {1} mm, wind {2} km/h, code {3}, clouds {4}%, sun {5}%{8} -> {6}" -f $temp, $now.precipitation, $wind, $code, $now.cloud_cover, $sunShare, $(if ($w) { $w } else { 'clear' }), $Cfg.place, $second)
         if ($w) { $S.nextWep = Rand (1 * $MIN) (3 * $MIN) }   # it just started: he notices soon
       }
       $S.wx = $w
@@ -1576,7 +1589,7 @@ function Weather-Tick {
   if ($S.t -lt $S.wxNext) { return }
   $S.wxNext = $S.t + 15 * $MIN
   $ps = [powershell]::Create()
-  [void]$ps.AddScript('param($u) [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadString($u)').AddArgument($wxUrl)
+  [void]$ps.AddScript('param($u, $c) [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $wc = New-Object Net.WebClient; $wc.DownloadString($u); if ($c) { try { $wc.DownloadString($c) } catch { '''' } }').AddArgument($wxUrl).AddArgument($wxCheckUrl)
   $S.wxJob = @{ Ps = $ps; Handle = $ps.BeginInvoke(); At = $S.t }
 }
 function Watch-Claude {

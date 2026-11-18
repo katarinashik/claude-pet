@@ -80,6 +80,7 @@ Optional: `%USERPROFILE%\ClaudePet\settings.json`.
 
 - `place`, `latitude`, `longitude`: where the weather comes from. It's fetched every 15 minutes from [Open-Meteo](https://open-meteo.com/) (free, no key). Without the file he uses Lyon.
 - `weatherModel`: an Open-Meteo model name. `best_match` picks one for you; `meteofrance_seamless` is the most precise for France.
+- `checkModel`: a second Open-Meteo model that has to agree before he shows rain or drizzle (default `ecmwf_ifs025`; `""` turns it off). One model alone sometimes sees drizzle on a dry day.
 - `newsLock`: a file that exists while some job of yours runs, for example a scraper that creates it at its start and deletes it at its end. He reads the newspaper the whole time. Leave it out for no newspaper.
 
 ## Files
