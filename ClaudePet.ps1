@@ -1596,7 +1596,7 @@ function Watch-Claude {
   $b = Get-Stamp $busyFile; $d = Get-DoneStamp; $w = Get-Stamp $waitFile
   $now = [DateTime]::UtcNow.Ticks; $minute = [long]600000000
   $S.busy = ($b -gt $d) -and ($now - $b -lt 30 * $minute)                     # forgets it after half an hour, in case a stop got lost
-  if ($S.busy) { if ($S.busySince -eq 0) { $S.busySince = $now } } else { $S.busySince = [long]0; $S.popAt = 0 }
+  if ($S.busy) { if ($S.busySince -eq 0) { $S.busySince = $now } } else { $S.busySince = [long]0 }
   $S.waiting = ($w -gt $b) -and ($w -gt $d) -and ($now - $w -lt 15 * $minute)
   # in the desktop app most questions come at the end of a turn (Stop), not as a separate prompt (Notification).
   # The Stop hook writes ask.txt only when that turn ended with a question for you (not for every turn, not for routines):
@@ -1935,13 +1935,14 @@ function Start-Act([string]$name) {
   if ($S.cup -gt 0) { End-Coffee }; if ($S.dream -gt 0) { End-Dream }; if ($S.pay -gt 0) { End-Pay }
   Reset-ActLooks
   $S.act = $name; $S.actK = 0; $S.actAge = 0
-  if ($name -eq 'news' -or $name -like 'w:*') { Write-PetLog "act: $name" }   # so a newspaper or a weather scene can be checked afterwards
+  if ($name -eq 'news' -or $name -eq 'pop' -or $name -like 'w:*') { Write-PetLog "act: $name" }   # so a newspaper or a weather scene can be checked afterwards
 }
 function End-Act {
   $was = $S.act; $S.act = ''; $S.actK = 0
   Reset-ActLooks
   if ($was -like 'w:*') { $S.nextWep = Rand (20 * $MIN) (40 * $MIN) }   # the same weather again in a while
-  if ($was -eq 'pop') { $S.popAt = $S.t + (Rand (3 * $MIN) (5 * $MIN)) }   # a short bowl, then other poses, then popcorn again if it still works
+  # a short bowl, then none for 40-60 min, even across breaks (Katya: 3-5 min between bowls was far too much popcorn)
+  if ($was -eq 'pop') { $S.popAt = $S.t + (Rand (40 * $MIN) (60 * $MIN)) }
 }
 # returns $true while an act plays; starts one when it is due: the newspaper just came out, Claude Code has been working
 # for more than ten minutes (popcorn), or the weather calls for its scene
@@ -1950,7 +1951,7 @@ function Act-Tick {
     $free = -not $S.waiting -and -not $S.cool -and $S.shadeStep -eq 0 -and $S.cup -eq 0 -and $S.dream -eq 0 -and $S.pay -eq 0 -and $S.flag -eq 0 -and $S.wizPhase -eq '' -and $S.det -eq 0 -and $S.bug -eq 0 -and $S.eat -eq 0
     if (-not $free) { return $false }
     if ($S.newsWant) { $S.newsWant = $false; Start-Act 'news' }
-    elseif ($S.busy -and $S.busySince -gt 0 -and ([DateTime]::UtcNow.Ticks - $S.busySince) -gt [long]6000000000 -and $S.t -ge $S.popAt) { Start-Act 'pop' }
+    elseif ($S.busy -and $S.busySince -gt 0 -and ([DateTime]::UtcNow.Ticks - $S.busySince) -gt [long]9000000000 -and $S.t -ge $S.popAt) { Start-Act 'pop' }
     elseif ($S.wx -ne '' -and -not $S.parasolUp) { $S.nextWep--; if ($S.nextWep -le 0) { Start-Act "w:$($S.wx)" } }
     if ($S.act -eq '') { return $false }
   }
