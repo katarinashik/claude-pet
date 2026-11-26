@@ -1941,8 +1941,8 @@ function End-Act {
   $was = $S.act; $S.act = ''; $S.actK = 0
   Reset-ActLooks
   if ($was -like 'w:*') { $S.nextWep = Rand (20 * $MIN) (40 * $MIN) }   # the same weather again in a while
-  # a short bowl, then none for 40-60 min, even across breaks (Katya: 3-5 min between bowls was far too much popcorn)
-  if ($was -eq 'pop') { $S.popAt = $S.t + (Rand (40 * $MIN) (60 * $MIN)) }
+  # a short bowl, then none for 3-4 hours, even across breaks (Katya wants it super rare: 3-5 min, then 40-60 min, were too often)
+  if ($was -eq 'pop') { $S.popAt = $S.t + (Rand (180 * $MIN) (240 * $MIN)) }
 }
 # returns $true while an act plays; starts one when it is due: the newspaper just came out, Claude Code has been working
 # for more than ten minutes (popcorn), or the weather calls for its scene
@@ -1951,7 +1951,7 @@ function Act-Tick {
     $free = -not $S.waiting -and -not $S.cool -and $S.shadeStep -eq 0 -and $S.cup -eq 0 -and $S.dream -eq 0 -and $S.pay -eq 0 -and $S.flag -eq 0 -and $S.wizPhase -eq '' -and $S.det -eq 0 -and $S.bug -eq 0 -and $S.eat -eq 0
     if (-not $free) { return $false }
     if ($S.newsWant) { $S.newsWant = $false; Start-Act 'news' }
-    elseif ($S.busy -and $S.busySince -gt 0 -and ([DateTime]::UtcNow.Ticks - $S.busySince) -gt [long]9000000000 -and $S.t -ge $S.popAt) { Start-Act 'pop' }
+    elseif ($S.busy -and $S.busySince -gt 0 -and ([DateTime]::UtcNow.Ticks - $S.busySince) -gt [long]18000000000 -and $S.t -ge $S.popAt) { Start-Act 'pop' }
     elseif ($S.wx -ne '' -and -not $S.parasolUp) { $S.nextWep--; if ($S.nextWep -le 0) { Start-Act "w:$($S.wx)" } }
     if ($S.act -eq '') { return $false }
   }
